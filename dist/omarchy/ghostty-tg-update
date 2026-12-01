@@ -33,9 +33,11 @@ die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 cd "$REPO" || die "fork checkout not found at $REPO"
 
-# 1. Find the release tag.
-git fetch --quiet --tags "$REMOTE"
-git fetch --quiet --tags upstream 2>/dev/null || warn "could not fetch upstream tags"
+# 1. Find the release tag. Fetch only v* tags: upstream moves its `tip` tag,
+# and a plain --tags fetch refuses to move it.
+git fetch --quiet --no-tags "$REMOTE" 'refs/tags/v*:refs/tags/v*'
+git fetch --quiet --no-tags upstream 'refs/tags/v*:refs/tags/v*' 2>/dev/null \
+  || warn "could not fetch upstream tags"
 if [[ -z "$tag" ]]; then
   tag=$(git tag --list 'v*-tg.*' --sort=-v:refname | head -1)
   [[ -n "$tag" ]] || die "no vX.Y.Z-tg.N tag found"
