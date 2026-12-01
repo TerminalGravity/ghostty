@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Build and install the ghostty-tg Omarchy package from a fork release tag.
+#
+#   ghostty-tg-update                build + install the newest vX.Y.Z-tg.N
+#                                    tag if it is not installed
+#   ghostty-tg-update v1.4.0-tg.1    build + install that tag
+#   ghostty-tg-update --force [TAG]  rebuild even if that version is installed
+#   ghostty-tg-update --check [TAG]  only report status, build nothing
+#
+# makepkg clones the tag from GitHub, so push the tag first.
+# The PKGBUILD comes from dist/omarchy/PKGBUILD at that tag.
+set -euo pipefail
+
+REPO="${GHOSTTY_TG_REPO:-$HOME/Projects/ghostty}"
+BUILD_DIR="${GHOSTTY_TG_BUILD_DIR:-$HOME/pkgbuild/ghostty-tg}"
+# The remote for TerminalGravity/ghostty in $REPO.
+REMOTE="${GHOSTTY_TG_REMOTE:-origin}"
+
+mode=build
+tag=
+for arg in "$@"; do
+  case "$arg" in
+    --force) mode=force ;;
+    --check) mode=check ;;
+    v*-tg.*) tag=$arg ;;
+    *) echo "usage: ghostty-tg-update [--force|--check] [vX.Y.Z-tg.N]" >&2; exit 2 ;;
+  esac
+done
+
+say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+
+cd "$REPO" || die "fork checkout not found at $REPO"
+
+# 1. Find the release tag.
+git fetch --quiet --tags "$REMOTE"
+git fetch --quiet --tags upstream 2>/dev/null || warn "could not fetch upstream tags"
+if [[ -z "$tag" ]]; then
+  tag=$(git tag --list 'v*-tg.*' --sort=-v:refname | head -1)
+  [[ -n "$tag" ]] || die "no vX.Y.Z-tg.N tag found"
+fi
+git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null || die "tag $tag not found"
+
+# 2. Compare the tag's package version with what is installed.
+pkgbuild=$(git show "$tag:dist/omarchy/PKGBUILD") || die "$tag has no dist/omarchy/PKGBUILD"
+want=$(bash -c 'source /dev/stdin; printf "%s-%s" "$pkgver" "$pkgrel"' <<<"$pkgbuild")
+installed=$(pacman -Q ghostty-tg 2>/dev/null | awk '{print $2}' || true)
+say "installed: ${installed:-none}"
+say "release:   $tag (ghostty-tg $want)"
+
+# 3. Warn when upstream has a release newer than the tag's base.
+base=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' "$tag" 2>/dev/null || true)
+latest=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -v -- - | head -1 || true)
+if [[ -n "$base" && -n "$latest" && "$base" != "$latest" ]]; then
+  warn "upstream released $latest; $tag is based on $base (see agent/README.md)"
+fi
+
+if [[ "$mode" == check ]]; then
+  [[ "$installed" == "$want" ]] && say "up to date" || say "update available"
+  exit 0
+fi
+if [[ "$installed" == "$want" && "$mode" == build ]]; then
+  say "already up to date (use --force to rebuild)"
+  exit 0
+fi
+git ls-remote --exit-code --tags "$REMOTE" "refs/tags/$tag" >/dev/null \
+  || die "$tag is not on $REMOTE; push it first"
+
+# 4. Build from the tag's PKGBUILD.
+mkdir -p "$BUILD_DIR"
+printf '%s\n' "$pkgbuild" > "$BUILD_DIR/PKGBUILD"
+cd "$BUILD_DIR"
+rm -f ghostty-tg-*.pkg.tar.zst
+say "building $tag in $BUILD_DIR (takes a few minutes)"
+makepkg -f --noconfirm
+
+pkg=$(ls ghostty-tg-[0-9]*.pkg.tar.zst | grep -v -- '-debug-' | head -1)
+[[ -n "$pkg" ]] || die "makepkg produced no package"
+
+# 5. Install.
+say "installing $pkg"
+sudo pacman -U --noconfirm "$pkg"
+say "now: $(ghostty --version | sed -n 's/.*version: //p' | head -1)"
+say "open windows keep the old binary; quit Ghostty fully to start the new one"

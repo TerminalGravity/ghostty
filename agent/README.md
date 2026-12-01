@@ -40,12 +40,37 @@ right, backspace, ctrl-c, ctrl-d, ctrl-l.
 Any process of the same user can call these interfaces. That is the same
 trust level as AppleScript on macOS.
 
-## Update to a new Ghostty release
+## Branches and releases
 
-1. `git fetch upstream --tags && git rebase vX.Y.Z` on `jack/copy-tab-id`.
-2. Use the Zig version in `build.zig.zon` (`minimum_zig_version`).
-3. macOS (on the Mac, needs Xcode): `zig build -Doptimize=ReleaseFast -p zig-out-release`,
-   then replace `/Applications/Ghostty.app`. Quitting Ghostty closes every tab.
-4. Omarchy: update `pkgver`, `_zigver` and the Zig checksums in
-   `dist/omarchy/PKGBUILD`, then `makepkg -f` and `sudo pacman -U`.
+- `main` is upstream `main` plus the fork commits. Start new fork work on a
+  branch from `main`, then merge it into `main`.
+- A release is a tag `vX.Y.Z-tg.N`: the upstream release `vX.Y.Z` plus the
+  fork commits. The first release is `v1.4.0-tg.1`.
+- Build a release with `-Dversion-string=X.Y.Z+tg.N`. Without it, the build
+  stops at a tag that is not `vX.Y.Z`. Do not use `X.Y.Z-tg.N`, because a
+  pre-release version puts the app on the tip channel.
+
+The commands use `upstream` for ghostty-org/ghostty and `origin` for
+TerminalGravity/ghostty.
+
+## Make a release
+
+1. `git fetch upstream --tags`, then `git switch -c release/vX.Y.Z vX.Y.Z`.
+2. Cherry-pick the fork commits of the last release, for example
+   `git cherry-pick v1.4.0..v1.4.0-tg.1`. Also cherry-pick fork commits that
+   `main` got after that release.
+3. Set `_ghosttyver`, `_tgrel`, `_zigver` and the Zig checksums in
+   `dist/omarchy/PKGBUILD`. Use the Zig version in `build.zig.zon`
+   (`minimum_zig_version`). Commit, and copy the commit to `main`.
+4. `git tag -a vX.Y.Z-tg.N`, then `git push origin vX.Y.Z-tg.N main`.
+5. `gh release create vX.Y.Z-tg.N --verify-tag` with notes. The builds are
+   not signed, so attach no binaries.
+6. macOS (needs Xcode):
+   `zig build -Doptimize=ReleaseFast -Dversion-string=X.Y.Z+tg.N`. Keep the
+   default prefix, because the Xcode project copies its resources from
+   `zig-out/share`. Then `rm -rf zig-out-release && ditto zig-out zig-out-release`,
+   and run `agent/install-macos.sh` as its header shows. Quitting Ghostty
+   closes every tab.
+7. Omarchy: `ghostty-tg-update` (a link to `dist/omarchy/ghostty-tg-update`).
+   It builds the newest release tag and installs it with `sudo pacman -U`.
    Open windows keep running.
